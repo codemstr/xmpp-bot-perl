@@ -12,11 +12,11 @@ use AnyEvent::XMPP::Ext::Disco;
 use AnyEvent::XMPP::Ext::MUC;
 use WWW::Wikipedia;
 
-my $uname    = $ENV{XMPP_USERNAME} // '';
-my $password = $ENV{XMPP_PASSWORD} // '';
-my $server   = $ENV{XMPP_SERVER}   // '';
-my $room     = $ENV{XMPP_ROOM}     // '';
-my $nickname = $ENV{XMPP_NICKNAME} // 'perlbot';
+my $uname    = $ENV{XMPP_USERNAME} // 'xmppbot';
+my $password = $ENV{XMPP_PASSWORD} // 'botpass123!';
+my $server   = $ENV{XMPP_SERVER}   // 'xmpp.earth';
+my $room     = $ENV{XMPP_ROOM}     // 'xmppbot';
+my $nickname = $ENV{XMPP_NICKNAME} // 'xmppbot';
 
 die "Set XMPP_USERNAME, XMPP_PASSWORD, XMPP_SERVER, and XMPP_ROOM\n"
     unless $uname && $password && $server && $room;
