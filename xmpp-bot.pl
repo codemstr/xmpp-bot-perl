@@ -1,225 +1,260 @@
 #!/usr/bin/perl
 
 use strict;
+use warnings;
 use utf8;
+
 use AnyEvent;
 use AnyEvent::XMPP::Client;
 use AnyEvent::XMPP::IM::Message;
 use AnyEvent::XMPP::Ext::VCard;
 use AnyEvent::XMPP::Ext::Disco;
 use AnyEvent::XMPP::Ext::MUC;
-my $vcard = AnyEvent::XMPP::Ext::VCard->new;
-
 use WWW::Wikipedia;
 
-my $xmpp_message;
-my $nickname = 'pi4' . $$;
-my $server   = 'ip6.d-n-s.name';
-my $password = '';
+my $uname    = $ENV{XMPP_USERNAME} // '';
+my $password = $ENV{XMPP_PASSWORD} // '';
+my $server   = $ENV{XMPP_SERVER}   // '';
+my $room     = $ENV{XMPP_ROOM}     // '';
+my $nickname = $ENV{XMPP_NICKNAME} // 'perlbot';
 
-#use Finance::Quote;
-#my $q = Finance::Quote->new;
+die "Set XMPP_USERNAME, XMPP_PASSWORD, XMPP_SERVER, and XMPP_ROOM\n"
+    unless $uname && $password && $server && $room;
 
-#my %quotes  = $q->fetch("nasdaq", @stocks);
-my $wiki = WWW::Wikipedia->new();
+my $wiki  = WWW::Wikipedia->new;
+my $vcard = AnyEvent::XMPP::Ext::VCard->new;
+my $cond  = AnyEvent->condvar;
 
-my $uname = 'pi@ip6.d-n-s.name';    # or be jabber, don't forget to change $server to jabber.org
-my $passwd = '';
-my $server = 'ip6.d-n-s.name';
+my $client = AnyEvent::XMPP::Client->new(debug => 0);
+my $connection = AnyEvent::XMPP::Connection->new;
 
+my $disco = AnyEvent::XMPP::Ext::Disco->new;
+my $muc   = AnyEvent::XMPP::Ext::MUC->new(disco => $disco);
 
-my $j = AnyEvent->condvar;
-my $con = AnyEvent::XMPP::Connection->new ();
-my $cl = AnyEvent::XMPP::Client->new (debug => 0);
+$connection->add_extension($disco);
+$connection->add_extension($muc);
 
-$cl->add_account($uname,$passwd,$server);
-$con->add_extension (my $disco = AnyEvent::XMPP::Ext::Disco->new);
-$con->add_extension (my $muc = AnyEvent::XMPP::Ext::MUC->new (disco => $disco));
+$client->add_account($uname, $password, $server);
 
-my $room = 'pi@conference.ip6.d-n-s.name';
-my $nickname = 'perlbot';
-
-$muc->join_room($con, $room, $nickname, '');
-#$muc->event (enter => $room, $room->get_me);
-
-$con->reg_cb(
-         stream_ready => sub {
-                $vcard->hook_on ($con)
-        }
+$connection->reg_cb(
+    stream_ready => sub {
+        $vcard->hook_on($connection);
+    },
 );
 
-$cl->reg_cb (
-   session_ready => sub {
-    my ($cl, $acc) = @_;
+$client->reg_cb(
+    session_ready => sub {
+        my ($xmpp, $account) = @_;
+
         print "Session ready!\n";
-    $cl->set_presence("avaliable","Perlbotics",10);
-   },
-   disconnect => sub {
-      my ($cl, $acc, $h, $p, $reas) = @_;
-      print "Disconnected ($h:$p): $reas\n";
-   },
-   error => sub {
-      my ($cl, $acc, $err) = @_;
-      print "ERROR: " . $err->string . "\n";
-   },
-   message => sub {
-     my ($cl, $acc, $msg) = @_;
-     my ($u,$r) = split(/[\._@]/,$msg->from);
-        $cl->set_presence("avaliable","avaliable",10);
-     if($msg->body()=~ /^[\s]*$/) {
-        print $u." is typing\n";
-     } else {
-        $r = $msg->make_reply;
-        my $rep = &sentm($msg->body,$u);
-        $r->add_body($rep);
-        $r->send;
-     }
-    print "$u says: " . $msg->body() . "\n";
-   }
+        $xmpp->set_presence('available', 'Perlbotics', 10);
+    },
+
+    disconnect => sub {
+        my ($xmpp, $account, $host, $port, $reason) = @_;
+
+        $host   = 'unknown' unless defined $host;
+        $port   = 'unknown' unless defined $port;
+        $reason = 'unknown' unless defined $reason;
+
+        print "Disconnected ($host:$port): $reason\n";
+    },
+
+    error => sub {
+        my ($xmpp, $account, $error) = @_;
+
+        my $message = eval { $error->string };
+        $message = 'unknown XMPP error' unless defined $message;
+
+        print "ERROR: $message\n";
+    },
+
+    message => sub {
+        my ($xmpp, $account, $message) = @_;
+
+        my $body = $message->body;
+        $body = '' unless defined $body;
+
+        my $jid = $message->from;
+        my ($user) = split /[.\@]/, $jid;
+
+        $user = 'someone' unless defined $user && $user ne '';
+
+        if ($body =~ /^\s*$/) {
+            print "$user is typing\n";
+            return;
+        }
+
+        my $reply = sentm($body, $user);
+
+        if (defined $reply) {
+            my $response = $message->make_reply;
+            $response->add_body($reply);
+            $response->send;
+        }
+
+        print "$user says: $body\n";
+    },
 );
-#$vcard->retrieve ($con, $uname, sub {
-#       my ($jid, $vcard, $error) = @_;
-#             if ($error) {
-#                warn "couldn't get vcard for $uname: " . $error->string . "\n";
-#             } else {
-#                print "vCard nick: ".$vcard->{NICKNAME}."\n";
-#                print "Avatar hash: ".$vcard->{_avatar_hash}."\n";
-#             }
-#          });
-#$vcard->store ($con, undef, { NICKNAME => 'net-xmpp2' }, sub {
-#             my ($error) = @_;
-#             if ($error) {
-#                warn "upload failed: " . $error->string . "\n";
-#             } else {
-#                print "upload successful\n";
-#             }
-#          });
-$disco->enable_feature ($vcard->disco_feature);
-#$muc->event (enter => $room, $room->get_me);
-#you can add your own keyword's, need to improve this part!
+
+$disco->enable_feature($vcard->disco_feature);
+
+$muc->join_room($connection, $room, $nickname, '');
+
 sub sentm {
-    my $msg = shift;
-    my $u = shift;
-    my $reply;
-    my @stats;
-        if ($msg =~ /.stats/) {
-                my @st = `neofetch`;
-                my $line;
-                my $n = 0;
-                foreach (@st) {
-                        $line .= $st[$n];
-                        $n++;
-                }
-                if ($line ne '') {
-                        return $reply = $line;
-                } else {
-                        return $reply = 'Failed to get stats report :(';
-                }
+    my ($msg, $user) = @_;
 
-        }
-        if ($msg =~ /.sysinfo/) {
-                my @info = `perl sysinfo.pl`;
-                my $line;
-                my $n = 0;
-                foreach (@info) {
-                        $line .= $info[$n];
-                        $n++;
-                }
-                if ($line ne '') {
-                        return $reply = $line;
-                } else {
-                        return $reply = 'You suck!';
-                }
-        }
-        if ($msg =~ /.sys/) {
-                my $sys = `inxi`;
-                return $reply = $sys;
-        }
-        if ($msg =~ /.uptime/) {
-                my $uptime = `uptime`;
-                return $reply = $uptime;
-        }
+    if ($msg =~ /^\.stats\s*$/i) {
+        my $output = run_command('neofetch');
+        return length $output
+            ? $output
+            : 'Failed to get stats report :(';
+    }
 
-  if ($msg =~ /.uname/) {
-                my $uname = `uname -a`;
-                return $reply = $uname;
-        }
-        if ($msg =~ /.date/) {
-                my $date = `date`;
-                return $reply = $date;
-        }
-        if ($msg =~ /.muc (.*)/) {
-                my $mucroom = $1;
-                my $mucresult = $muc->join_room($con, $mucroom, $nickname, '');
-                return $reply = $mucresult;
-        }
-        if ($msg =~ /.g (.*)/) {
-                print "Googling \"$1\"\n";
-                my @g = `googler $1`;
-                my $str;
-                my $n = 0;
-                foreach (@g) {
-                        $str .= $g[$n];
-                        $n++;
-                }
-                if ($str ne '') {
-                        return $reply = $str;
-                }
-        }
-        if ($msg =~ /.w (.*)/) {
-                print "searching for $1\n";
-                my $q = query($1);
-                if ($q) {
-                        return $reply = $q;
-                } else {
-                        return $reply = "No results for: $1";
-                }
-        }
+    if ($msg =~ /^\.sysinfo\s*$/i) {
+        my $output = run_command('perl', 'sysinfo.pl');
+        return length $output
+            ? $output
+            : 'Failed to run sysinfo';
+    }
 
-        if ($msg =~ /.online (.*)/) {
-                my $status = $cl->set_presence($1,$1,1);
-                return $reply = "Set online status: $1";
-        }
-        if ($msg =~ /.status (.*)/) {
-                $cl->set_presence("online","$1",1);
-                return $reply = "Set status online: $1";
-        }
-    if($msg=~/([hH]ow)\ware\wyou\?|([hH]i)|([hH]ey)|([Hh]ello)/) {
-        return $reply="$u, $msg";
+    if ($msg =~ /^\.sys\s*$/i) {
+        return run_command('inxi');
     }
-    if($msg=~/([Ww]hat)|\?|([Ww]at)|(^did)/) {
-        return $reply="Yeah, sure. $msg $u\?";
-    }
-    if($msg=~/([Ww]hy)|([Ww]hen)/) {
-        return $reply="$msg what? $u.. :)";
-    }
-    if($msg=~/([Oo]kay)|([oO]k)/) {
-        return $reply = "That's $msg $u";
-    }
-    if ($msg =~ /([Bb]itch)|([Ff]uck)|([Sh]it)|([Cc]unt)|([Ff]ag)|([Ss]lut)|([Aa]ss)|([Bb]astard)|([Nn]igg[a|ER])|([Jj]ew)/) {
-        return $reply = "$u, what the $msg is your problem?";
-    }
-    else {
-        return $reply = "$u says: $msg";
-        #return $reply = "$ENV{'USER'} is my master $u.";
-    }
-}
 
-sub query {
-        my $query = shift;
-        chomp($query);
+    if ($msg =~ /^\.uptime\s*$/i) {
+        return run_command('uptime');
+    }
+
+    if ($msg =~ /^\.uname\s*$/i) {
+        return run_command('uname', '-a');
+    }
+
+    if ($msg =~ /^\.date\s*$/i) {
+        return run_command('date');
+    }
+
+    if ($msg =~ /^\.muc\s+(.+)$/i) {
+        my $mucroom = $1;
+
+        $mucroom =~ s/^\s+|\s+$//g;
+        return "Invalid room" unless length $mucroom;
+
+        my $result = $muc->join_room(
+            $connection,
+            $mucroom,
+            $nickname,
+            '',
+        );
+
+        return defined $result
+            ? $result
+            : "Joined $mucroom";
+    }
+
+    if ($msg =~ /^\.g\s+(.+)$/i) {
+        my $query = $1;
+        $query =~ s/^\s+|\s+$//g;
+
+        print "Searching for \"$query\"\n";
+        return run_command('googler', $query);
+    }
+
+    if ($msg =~ /^\.w\s+(.+)$/i) {
+        my $query = $1;
         print "Wiki search: \"$query\"\n";
-        #my $wiki = WWW::Wikipedia->new();
+        return wiki_query($query);
+    }
 
-        $wiki->clean_html(1);
-        my $result = $wiki->search( "$query" );
-        if ($result) {
-                return $result->text();
-        } else {
-                return "Can't find results for: \"$query\"";
-        }
+    if ($msg =~ /^\.online(?:\s+(.+))?\s*$/i) {
+        my $status = defined $1 ? $1 : 'available';
+
+        $status =~ s/^\s+|\s+$//g;
+        $status = 'available' unless length $status;
+
+        $client->set_presence('available', $status, 1);
+        return "Set online status: $status";
+    }
+
+    if ($msg =~ /^\.status(?:\s+(.+))?\s*$/i) {
+        my $status = defined $1 ? $1 : '';
+
+        $status =~ s/^\s+|\s+$//g;
+
+        $client->set_presence('available', $status, 1);
+        return "Set status: $status";
+    }
+
+    if ($msg =~ /\b(?:how\s+are\s+you\?|hi|hey|hello)\b/i) {
+        return "$user, $msg";
+    }
+
+    if ($msg =~ /\b(?:what|wat)\b|\?/i) {
+        return "Yeah, sure. $msg $user?";
+    }
+
+    if ($msg =~ /\b(?:why|when)\b/i) {
+        return "$msg what? $user.. :)";
+    }
+
+    if ($msg =~ /\b(?:okay|ok)\b/i) {
+        return "That's $msg $user";
+    }
+
+    if ($msg =~ /\b(?:bitch|fuck|shit|cunt|fag|slut|ass|bastard|nigga|nigger|jew)\b/i) {
+        return "$user, what the $msg is your problem?";
+    }
+
+    return "$user says: $msg";
 }
 
+sub run_command {
+    my (@command) = @_;
 
-$cl->start;
-$j->wait;
+    open my $handle, '-|', @command
+        or return "Failed to run command: $!";
+
+    local $/;
+    my $output = <$handle>;
+    close $handle;
+
+    return defined $output ? $output : '';
+}
+
+sub wiki_query {
+    my ($query) = @_;
+
+    $query =~ s/^\s+|\s+$//g;
+    return "No query supplied" unless length $query;
+
+    $wiki->clean_html(1);
+
+    my $result = eval {
+        $wiki->search($query);
+    };
+
+    if ($@) {
+        my $error = $@;
+        chomp $error;
+        return "Wikipedia search failed: $error";
+    }
+
+    if ($result) {
+        my $text = eval {
+            $result->text;
+        };
+
+        if ($@) {
+            my $error = $@;
+            chomp $error;
+            return "Wikipedia search failed: $error";
+        }
+
+        return $text;
+    }
+
+    return "Can't find results for: \"$query\"";
+}
+
+$client->start;
+$cond->wait;
